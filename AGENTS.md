@@ -20,6 +20,9 @@
 - Prefer adding endpoint tests before changing request/response shapes.
 - Keep browser UI examples placeholder-only; do not paste live keys or tokens into docs.
 - Treat command output containing private keys as sensitive even when it is generated locally for testing.
+- Preserve Hapa Keys as the sole owner of `hapa-key:` signing material. The v2 facade may forward handles, bounded canonical JSON, and public receipt metadata only; never add a material-fetch, debug echo, raw-key fallback, or upstream-token disclosure path.
+- Preserve Hapa Keys as the sole owner of `hapa-data-key:` evidence material. The v2 facade may forward exact handles, run/principal/classification-bound canonical AAD, bounded plaintext/ciphertext operations, and public lifecycle receipts; never add data-key export, backup, debug echo, or a Red Team raw-key fallback.
+- Keep Hapa Keys dependency URLs loopback-only and preserve local validation of handle shape, canonical Base64/JSON, the 64 KiB limit, identity/purpose metadata, and signatures.
 
 ## Hapa Connectivity
 
@@ -27,6 +30,15 @@
 - Produces signatures, hashes, encrypted payloads, public keys, and verification responses for downstream nodes.
 - Related nodes: `hapa-keys-node`, `hapa-telemetry-node`, `hapa-lance-node`, `hapa_second_brain`, and the Hapa wiki node notes.
 - Heavy or durable relation records belong in `hapa-vault`; this repo should keep only source, tests, docs, and tiny fixtures.
+
+## Completion Commit Protocol
+
+- A source or documentation task is not complete until its intended changes are verified and recorded in a focused commit.
+- Before committing, inspect the worktree and staged diff, then stage only the files intended for the task.
+- Never commit credentials, runtime databases, logs, generated media, build outputs, private payloads, or workstation-specific absolute paths.
+- Use a focused commit message, preserve the repository's configured identity, and never rewrite global Git identity settings.
+- A commit does not authorize a push, merge, deployment, or other external action; those require the task's explicit authority.
+- If required verification fails, the task is not complete: keep the failure visible and report the blocker.
 
 ## Verification
 

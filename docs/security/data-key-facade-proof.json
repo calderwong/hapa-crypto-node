@@ -1,0 +1,42 @@
+{
+  "date": "2026-07-12",
+  "facade": "hapa-crypto-node",
+  "result": "pass_with_toolchain_test_constraint",
+  "schema": "hapa.crypto.data-key-facade-proof.v1",
+  "build": {
+    "command": "swift build",
+    "result": "pass"
+  },
+  "live_owner_flow": {
+    "capability_status": 200,
+    "create_status": 200,
+    "decrypt_status": 200,
+    "destroy_status": 200,
+    "encrypt_status": 200,
+    "material_destroyed": true,
+    "plaintext_bytes": 2355200,
+    "post_destroy_decrypt_status": 409,
+    "unknown_request_field_status": 400
+  },
+  "hostile_owner_flow": {
+    "oversized_response_status": 502,
+    "raw_key_field_response_status": 503,
+    "redirect_response_status": 502,
+    "redirect_target_hits": 0
+  },
+  "swift_test": {
+    "result": "blocked_by_local_toolchain",
+    "reason": "XCTest module is unavailable in the active Command Line Tools installation"
+  },
+  "verified_controls": [
+    "12-mib-inbound-request-ceiling",
+    "12-mib-streaming-upstream-response-ceiling",
+    "exact-final-loopback-url",
+    "exact-request-fields",
+    "exact-response-fields-and-bindings",
+    "live-owner-capability-probe-per-operation",
+    "no-upstream-error-detail-reflection",
+    "redirect-denial",
+    "raw-key-response-field-denial"
+  ]
+}

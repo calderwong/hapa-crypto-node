@@ -10,7 +10,7 @@ struct HapaCryptoNode: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "hapa-crypto",
         abstract: "Hapa Crypto Node — Swift-native cryptography service",
-        subcommands: [Serve.self, Encrypt.self, Decrypt.self, Sign.self, Verify.self, Identity.self, Hash.self, Exchange.self],
+        subcommands: [Serve.self, Encrypt.self, Decrypt.self, Verify.self, Hash.self, Exchange.self],
         defaultSubcommand: Serve.self
     )
 }
@@ -26,6 +26,7 @@ extension HapaCryptoNode {
         func run() async throws {
             let logger = Logger(label: "hapa-crypto-node")
             let token = TokenManager.resolveToken(rootPath: cwd)
+            let keyHandleClient = try KeyHandleClient.resolve(rootPath: cwd)
             let router = Router(context: HapaRequestContext.self)
             
             router.get("/") { _, _ in
@@ -46,6 +47,39 @@ extension HapaCryptoNode {
                 .add(middleware: HapaAuthMiddleware(token: token))
             
             authGroup.get("/v1/capabilities") { _, _ in
+                try await requireHapaKeysOpaqueCapability(keyHandleClient)
+                return OpaqueHandleCapabilitiesResponse(
+                    schema: hrtCapabilitySchema,
+                    opaque_key_handles: true,
+                    canonical_bytes_signing: true,
+                    algorithms: ["ed25519"],
+                    endpoints: [
+                        "sign": "/v2/key-handles/sign",
+                        "verify": "/v2/key-handles/verify"
+                    ]
+                )
+            }
+
+            authGroup.get("/v1/data-key-capabilities") { _, _ in
+                try await requireHapaKeysDataKeyCapability(keyHandleClient)
+                return OpaqueDataKeyCapabilitiesResponse(
+                    schema: "hapa.crypto.opaque-data-key-capabilities.v1",
+                    opaque_data_key_handles: true,
+                    algorithm: "aes-256-gcm",
+                    aad_schema: "hapa.evidence.aad.v1",
+                    max_plaintext_bytes: hapaDataKeyMaximumPlaintextBytes,
+                    terminal_destroy: true,
+                    endpoints: [
+                        "create": "/v2/data-key-handles/create",
+                        "public": "/v2/data-key-handles/public",
+                        "encrypt": "/v2/data-key-handles/encrypt",
+                        "decrypt": "/v2/data-key-handles/decrypt",
+                        "destroy": "/v2/data-key-handles/destroy"
+                    ]
+                )
+            }
+
+            authGroup.get("/v1/capabilities/legacy") { _, _ in
                 return CapabilitiesResponse(
                     api_version: "v1",
                     service: "hapa-crypto-node",
@@ -54,28 +88,31 @@ extension HapaCryptoNode {
                         "signatures": ["ed25519"],
                         "key_exchange": ["p256"],
                         "identity": ["generate"],
-                        "hashing": ["sha256", "sha512"]
+                        "hashing": ["sha256", "sha512"],
+                        "key_handles": [
+                            "v2-create-public-sign-verify-rotate-revoke",
+                            "hapa-keys-node-custody",
+                            "ed25519",
+                            "hapa-canonical-json-v1",
+                            "non-exportable"
+                        ],
+                        "data_key_handles": [
+                            "v2-create-public-encrypt-decrypt-destroy",
+                            "hapa-keys-node-custody",
+                            "aes-256-gcm",
+                            "hapa-evidence-aad-v1",
+                            "non-exportable",
+                            "terminal-destroy"
+                        ]
                     ]
                 )
             }
             
-            authGroup.post("/v1/identity/generate") { request, context in
-                let type = (try? await request.decode(as: [String: String].self, context: context)["type"]) ?? "ed25519"
-                if type.lowercased() == "p256" {
-                    let keyPair = CryptoCore.generateP256KeyPair()
-                    return IdentityResponse(
-                        private_key_base64: keyPair.privateKey.rawRepresentation.base64EncodedString(),
-                        public_key_base64: keyPair.publicKey.rawRepresentation.base64EncodedString(),
-                        type: "p256"
-                    )
-                } else {
-                    let keyPair = CryptoCore.generateEd25519KeyPair()
-                    return IdentityResponse(
-                        private_key_base64: keyPair.privateKey.rawRepresentation.base64EncodedString(),
-                        public_key_base64: keyPair.publicKey.rawRepresentation.base64EncodedString(),
-                        type: "ed25519"
-                    )
-                }
+            authGroup.post("/v1/identity/generate") { _, _ -> Response in
+                throw HTTPError(
+                    .gone,
+                    message: "Raw identity export is retired; use POST /v2/key-handles/create"
+                )
             }
 
             authGroup.post("/v1/encrypt") { request, context in
@@ -107,15 +144,11 @@ extension HapaCryptoNode {
                 return DecryptionResponse(plaintext_base64: plaintext.base64EncodedString())
             }
 
-            authGroup.post("/v1/sign") { request, context in
-                let payload = try await request.decode(as: SigningRequest.self, context: context)
-                guard let data = Data(base64Encoded: payload.data_base64),
-                      let privKeyData = Data(base64Encoded: payload.private_key_base64) else {
-                    throw HTTPError(.badRequest, message: "Invalid base64 data")
-                }
-                let privKey = try Curve25519.Signing.PrivateKey(rawRepresentation: privKeyData)
-                let signature = try CryptoCore.signEd25519(data: data, privateKey: privKey)
-                return SigningResponse(signature_base64: signature.base64EncodedString())
+            authGroup.post("/v1/sign") { _, _ -> Response in
+                throw HTTPError(
+                    .gone,
+                    message: "Raw signing is retired; use POST /v2/key-handles/sign"
+                )
             }
 
             authGroup.post("/v1/verify") { request, context in
@@ -158,6 +191,89 @@ extension HapaCryptoNode {
                 let secret = try CryptoCore.sharedSecretP256(privateKey: privKey, publicKey: pubKey)
                 let sharedSecretData = secret.withUnsafeBytes { Data($0) }
                 return KeyExchangeResponse(shared_secret_base64: sharedSecretData.base64EncodedString())
+            }
+
+            authGroup.post("/v2/key-handles/create") { request, context in
+                let payload = try await request.decode(as: KeyHandleCreateRequest.self, context: context)
+                return try await forwardKeyHandleRequest(
+                    "/v2/key-handles/create", payload: payload, client: keyHandleClient
+                )
+            }
+
+            authGroup.post("/v2/key-handles/public") { request, context in
+                let payload = try await request.decode(as: KeyHandleReferenceRequest.self, context: context)
+                return try await forwardKeyHandleRequest(
+                    "/v2/key-handles/public", payload: payload, client: keyHandleClient
+                )
+            }
+
+            authGroup.post("/v2/key-handles/sign") { request, context in
+                let payload = try await request.decode(as: KeyHandleSignGatewayRequest.self, context: context)
+                return try await signKeyHandleGateway(payload, client: keyHandleClient)
+            }
+
+            authGroup.post("/v2/key-handles/verify") { request, context in
+                let payload = try await request.decode(as: KeyHandleVerifyGatewayRequest.self, context: context)
+                return try await verifyKeyHandleGateway(payload, client: keyHandleClient)
+            }
+
+            authGroup.post("/v2/key-handles/rotate") { request, context in
+                let payload = try await request.decode(as: KeyHandleReferenceRequest.self, context: context)
+                return try await forwardKeyHandleRequest(
+                    "/v2/key-handles/rotate", payload: payload, client: keyHandleClient
+                )
+            }
+
+            authGroup.post("/v2/key-handles/revoke") { request, context in
+                let payload = try await request.decode(as: KeyHandleReferenceRequest.self, context: context)
+                return try await forwardKeyHandleRequest(
+                    "/v2/key-handles/revoke", payload: payload, client: keyHandleClient
+                )
+            }
+
+            authGroup.post("/v2/data-key-handles/create") { request, context in
+                let payload = try await request.decode(
+                    as: DataKeyHandleCreateRequest.self, context: context
+                )
+                return try await forwardKeyHandleRequest(
+                    "/v2/data-key-handles/create", payload: payload, client: keyHandleClient
+                )
+            }
+
+            authGroup.post("/v2/data-key-handles/public") { request, context in
+                let payload = try await request.decode(
+                    as: DataKeyHandleReferenceRequest.self, context: context
+                )
+                return try await forwardKeyHandleRequest(
+                    "/v2/data-key-handles/public", payload: payload, client: keyHandleClient
+                )
+            }
+
+            authGroup.post("/v2/data-key-handles/encrypt") { request, context in
+                let payload = try await request.decode(
+                    as: DataKeyHandleEncryptRequest.self, context: context
+                )
+                return try await forwardKeyHandleRequest(
+                    "/v2/data-key-handles/encrypt", payload: payload, client: keyHandleClient
+                )
+            }
+
+            authGroup.post("/v2/data-key-handles/decrypt") { request, context in
+                let payload = try await request.decode(
+                    as: DataKeyHandleDecryptRequest.self, context: context
+                )
+                return try await forwardKeyHandleRequest(
+                    "/v2/data-key-handles/decrypt", payload: payload, client: keyHandleClient
+                )
+            }
+
+            authGroup.post("/v2/data-key-handles/destroy") { request, context in
+                let payload = try await request.decode(
+                    as: DataKeyHandleDestroyRequest.self, context: context
+                )
+                return try await forwardKeyHandleRequest(
+                    "/v2/data-key-handles/destroy", payload: payload, client: keyHandleClient
+                )
             }
 
             let app = Application(
@@ -217,24 +333,6 @@ extension HapaCryptoNode {
         }
     }
 
-    struct Sign: AsyncParsableCommand {
-        @Argument(help: "Data to sign")
-        var data: String
-        @Option(name: .shortAndLong, help: "Base64 private key")
-        var key: String
-
-        func run() async throws {
-            guard let inputData = data.data(using: .utf8),
-                  let privKeyData = Data(base64Encoded: key) else {
-                print("Error: Invalid input or key")
-                return
-            }
-            let privKey = try Curve25519.Signing.PrivateKey(rawRepresentation: privKeyData)
-            let sig = try CryptoCore.signEd25519(data: inputData, privateKey: privKey)
-            print(sig.base64EncodedString())
-        }
-    }
-
     struct Verify: AsyncParsableCommand {
         @Argument(help: "Data to verify")
         var data: String
@@ -253,25 +351,6 @@ extension HapaCryptoNode {
             let pubKey = try Curve25519.Signing.PublicKey(rawRepresentation: pubKeyData)
             let isValid = CryptoCore.verifyEd25519(data: inputData, signature: sigData, publicKey: pubKey)
             print(isValid ? "VALID" : "INVALID")
-        }
-    }
-
-    struct Identity: AsyncParsableCommand {
-        @Option(name: .shortAndLong, help: "Key type (ed25519|p256)")
-        var type: String = "ed25519"
-
-        func run() async throws {
-            if type.lowercased() == "p256" {
-                let keyPair = CryptoCore.generateP256KeyPair()
-                print("Type: P256 (KeyAgreement)")
-                print("Public Key (Base64): \(keyPair.publicKey.rawRepresentation.base64EncodedString())")
-                print("Private Key (Base64): \(keyPair.privateKey.rawRepresentation.base64EncodedString())")
-            } else {
-                let keyPair = CryptoCore.generateEd25519KeyPair()
-                print("Type: Ed25519 (Signing)")
-                print("Public Key (Base64): \(keyPair.publicKey.rawRepresentation.base64EncodedString())")
-                print("Private Key (Base64): \(keyPair.privateKey.rawRepresentation.base64EncodedString())")
-            }
         }
     }
 
@@ -319,7 +398,12 @@ extension HapaCryptoNode {
 
 /// Request context for Hapa Crypto Node
 struct HapaRequestContext: RequestContext {
+    typealias Decoder = StrictRequestDecoder
+
     var coreContext: CoreRequestContextStorage
+    var maxUploadSize: Int { hapaCryptoMaximumRequestBodyBytes }
+    var requestDecoder: StrictRequestDecoder { StrictRequestDecoder() }
+
     init(source: Source) {
         self.coreContext = .init(source: source)
     }
@@ -345,6 +429,25 @@ struct CapabilitiesResponse: ResponseGenerator, Codable {
     }
 }
 
+struct OpaqueHandleCapabilitiesResponse: ResponseGenerator, Codable {
+    let schema: String
+    let opaque_key_handles: Bool
+    let canonical_bytes_signing: Bool
+    let algorithms: [String]
+    let endpoints: [String: String]
+
+    func response(from request: Request, context: some RequestContext) throws -> Response {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let data = try encoder.encode(self)
+        return Response(
+            status: .ok,
+            headers: [.contentType: "application/json"],
+            body: .init(byteBuffer: .init(data: data))
+        )
+    }
+}
+
 extension EncryptionResponse: ResponseGenerator {
     public func response(from request: Request, context: some RequestContext) throws -> Response {
         let data = try JSONEncoder().encode(self)
@@ -359,21 +462,7 @@ extension DecryptionResponse: ResponseGenerator {
     }
 }
 
-extension SigningResponse: ResponseGenerator {
-    public func response(from request: Request, context: some RequestContext) throws -> Response {
-        let data = try JSONEncoder().encode(self)
-        return Response(status: .ok, headers: [.contentType: "application/json"], body: .init(byteBuffer: .init(data: data)))
-    }
-}
-
 extension VerificationResponse: ResponseGenerator {
-    public func response(from request: Request, context: some RequestContext) throws -> Response {
-        let data = try JSONEncoder().encode(self)
-        return Response(status: .ok, headers: [.contentType: "application/json"], body: .init(byteBuffer: .init(data: data)))
-    }
-}
-
-extension IdentityResponse: ResponseGenerator {
     public func response(from request: Request, context: some RequestContext) throws -> Response {
         let data = try JSONEncoder().encode(self)
         return Response(status: .ok, headers: [.contentType: "application/json"], body: .init(byteBuffer: .init(data: data)))

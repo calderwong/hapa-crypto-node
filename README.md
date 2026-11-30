@@ -1,20 +1,32 @@
 # Hapa Crypto Node
 
+<!-- HAPA_ECOSYSTEM_CONTEXT_START -->
+## Hapa ecosystem context
+
+Unless this repository explicitly declares a narrower, evidence-backed maturity for a particular capability, treat its Hapa-facing work as **First Pass / Prototype Stage**. Interfaces and workflows may change. There is no general promise of stability, compatibility, uptime, production support, or fitness for a particular use. A label such as **Core** describes current ecosystem importance, not production readiness; a declared release, verified state, MVP, scaffold, or archive status applies only to the named surface and supporting evidence.
+
+Use Hapa as an artist kit. Apps and nodes are work surfaces or specialized paints; Cards and Decks are reusable swatches, recipes, constraints, and remembered techniques; agents are paintbrushes that apply and combine them; Hapa protocols keep the canvas attributable, bounded, and reversible. Start from the closest existing app, Card, agent pattern, or protocol as a **jump-off point**, adapt that pre-existing wisdom to the new problem, verify the result, and preserve source ownership, custody, licenses, attribution, and lineage.
+
+Calder welcomes **for-profit and nonprofit teams and organizations** to suggest a clearly attributed ecosystem presence, service integration, public-interest pilot, connector, Card/Deck, agent route, or future decentralized-commerce experiment. This is an open invitation to explore, not a promise of partnership, acceptance, compatibility, decentralization, funding, commerce capability, or commercial outcome. Canonical guidance: `$HAPA_FRONT_DOOR_ROOT/docs/ECOSYSTEM_STAGE_AND_PARTICIPATION.md` ([public copy](https://github.com/calderwong/hapa/blob/main/docs/ECOSYSTEM_STAGE_AND_PARTICIPATION.md)).
+<!-- HAPA_ECOSYSTEM_CONTEXT_END -->
+
 Swift-native cryptography and identity service for the Hapa.ai node ecosystem.
 
-Verified from this repository on 2026-05-21:
+**If you arrived directly here:** For the full ecosystem map, quickstart, architecture, glossary, and how crypto fits the node fleet/operator picture, go to the **Hapa front door** first: `$HAPA_DESKTOP_ROOT/hapa/README.md` (new `NEW_AGENT_QUICKSTART.md`, `ECOSYSTEM_ARCHITECTURE.md`, `GLOSSARY.md`).
+
+Verified from this repository on 2026-07-12:
 
 - SwiftPM package name: `hapa-crypto-node`
 - Products: executable `hapa-crypto-node`, library `HapaCrypto`
 - Runtime stack: Swift 5.9+, macOS 14+, Hummingbird 2, Swift Argument Parser, CryptoKit
 - Default bind address: `127.0.0.1`
 - Default port: `8736`
-- Auth: `Bearer <token>` for `/v1/*` endpoints; `/health` and `/` are public
+- Auth: `Bearer <token>` for `/v1/*` and `/v2/*` endpoints; `/health` and `/` are public
 - UI: `web/index.html`, served from `/` when launched from the repository root or with `--cwd` pointing at a directory containing `web/index.html`
 
 ## Role in Hapa
 
-Hapa Crypto Node is the local trust and cryptography boundary for Hapa. Its job is to keep encryption, signing, hashing, key exchange, and identity key generation detached from wallet/UI layers so higher-level Hapa nodes can request cryptographic operations without owning the implementation details.
+Hapa Crypto Node is the local trust and cryptography boundary for Hapa. Its job is to keep encryption, signing, hashing, key exchange, and identity operations detached from wallet/UI layers so higher-level nodes can request cryptographic operations without owning the implementation details. Non-exportable Ed25519 identity material is owned by Hapa Keys Node; this node accepts only opaque handles and canonical payloads on the v2 identity surface.
 
 Inferred ecosystem role: trust/keys/crypto substrate for wallet, provenance, identity, and node-to-node verification workflows. This repo exposes the primitives; it does not yet prove a full wallet, NFT, or peer-to-peer runtime by itself.
 
@@ -26,6 +38,8 @@ Implemented in `Sources/HapaCrypto` and wired through `Sources/hapa-crypto-node/
 
 - AES-GCM symmetric encryption/decryption
 - Ed25519 key generation, signing, and verification
+- Non-exportable Ed25519 create/public/sign/verify/rotate/revoke facade backed by Hapa Keys Node custody
+- Non-exportable per-run AES-256-GCM evidence data-key facade backed by Hapa Keys Node custody
 - P256 key agreement/shared secret generation
 - SHA-256 and SHA-512 hashing
 - Token-gated HTTP control plane
@@ -46,14 +60,40 @@ Public endpoints:
 
 Bearer-authenticated endpoints under `/v1/*`:
 
-- `GET /v1/capabilities`
-- `POST /v1/identity/generate`
+- `GET /v1/capabilities` — live, exact `hapa.crypto.opaque-handle-capabilities.v1` descriptor; returns `503` unless Hapa Keys advertises the required custody contract
+- `GET /v1/capabilities/legacy` — general primitive inventory retained for older operator tooling
+- `GET /v1/data-key-capabilities` — live exact opaque evidence data-key contract; returns `503` unless Hapa Keys custody is ready
+- `POST /v1/identity/generate` — retired with `410`; raw identity export is not available
 - `POST /v1/encrypt`
 - `POST /v1/decrypt`
-- `POST /v1/sign`
+- `POST /v1/sign` — retired with `410`; caller-supplied raw signing material is not accepted
 - `POST /v1/verify`
 - `POST /v1/hash`
 - `POST /v1/exchange`
+
+Bearer-authenticated opaque-handle endpoints under `/v2/*`:
+
+- `POST /v2/key-handles/create`
+- `POST /v2/key-handles/public`
+- `POST /v2/key-handles/sign`
+- `POST /v2/key-handles/verify`
+- `POST /v2/key-handles/rotate`
+- `POST /v2/key-handles/revoke`
+- `POST /v2/data-key-handles/create`
+- `POST /v2/data-key-handles/public`
+- `POST /v2/data-key-handles/encrypt`
+- `POST /v2/data-key-handles/decrypt`
+- `POST /v2/data-key-handles/destroy`
+
+Each v2 route validates the handle contract locally and forwards only a handle, canonical JSON, and public identity/replay metadata to loopback Hapa Keys Node. Sign and verify also accept Hapa Red Team's schema-tagged canonical-bytes request. The facade signs a small canonical digest envelope and returns a bounded, self-contained portable signature package so verification survives process restarts without weakening identity, purpose, or replay binding. See [`docs/KEY_HANDLE_ADAPTER.md`](docs/KEY_HANDLE_ADAPTER.md).
+
+Evidence data-key routes validate exact run/principal/classification/AAD and
+bounded ciphertext contracts while Hapa Keys retains the only AES key material.
+They require exact JSON request fields, re-check owner capability on every
+operation, stream owner responses through a 12 MiB cancellation ceiling, reject
+redirects, and allow only endpoint-specific response fields.
+See [`docs/DATA_KEY_HANDLE_ADAPTER.md`](docs/DATA_KEY_HANDLE_ADAPTER.md). Hapa Red
+Team must not use the legacy raw-key encryption endpoints for evidence.
 
 Auth token resolution order:
 
@@ -86,35 +126,28 @@ Run from an already-built debug binary:
 Common operations:
 
 ```bash
-# Generate an Ed25519 identity
-swift run hapa-crypto-node identity
-
-# Generate a P256 key-agreement identity
-swift run hapa-crypto-node identity --type p256
-
 # Hash data
 swift run hapa-crypto-node hash "Hapa Truth Invariant" --algo sha256
 
 # Encrypt data with a 32-byte base64 key
 swift run hapa-crypto-node encrypt "Secret message" --key <base64_32_byte_key>
-
-# Sign data with a base64 Ed25519 private key
-swift run hapa-crypto-node sign "Data to sign" --key <base64_private_key>
 ```
+
+The legacy `identity` and `sign` commands are retired and fail closed. Identity creation and signing use the authenticated v2 handle API so private Ed25519 material cannot be printed by the CLI.
 
 The executable target's ArgumentParser command name is `hapa-crypto`; SwiftPM still runs it via the product name `hapa-crypto-node`.
 
 ## Data inputs and outputs
 
-HTTP payloads use JSON and base64-encoded cryptographic material:
+Legacy encryption, hashing, verification, and key-exchange payloads use JSON and base64-encoded cryptographic material:
 
 - `plaintext_base64`, `ciphertext_base64`, `key_base64`, `nonce_base64`, `tag_base64`
 - `data_base64`, `hash_base64`
-- `private_key_base64`, `public_key_base64`, `other_public_key_base64`
+- `public_key_base64`, `other_public_key_base64`
 - `signature_base64`
 - `shared_secret_base64`
 
-Treat all private keys, symmetric keys, bearer tokens, and shared secrets as secrets. The current CLI prints generated private keys to stdout, so redirect and store with care.
+The v2 signing-handle surface accepts `handle`, `purpose`, `actor_id`, `request_id`, `canonical_payload_base64`, issue/expiry metadata, and signatures. The v2 evidence surface accepts opaque data-key handles, canonical AAD, bounded operation data, and lifecycle requests; decrypt returns the requested plaintext only after native custody authenticates it and records access. Private Ed25519 and AES material remains inside Hapa Keys custody and is never returned, logged, or printed. Continue to treat evidence plaintext, symmetric keys, bearer tokens, and shared secrets as secrets on their respective surfaces.
 
 ## Development and verification
 
@@ -166,21 +199,11 @@ Hapa Crypto Node crypto armory console.
 
 <!-- HAPA-README-QUALITY-PASS-2026-05-22 -->
 
-## Hapa ecosystem context
+## Hapa ecosystem diagram
 
 <p>
   <img src="docs/assets/hapa-ecosystem-context/overview.jpg" alt="Hapa ecosystem context visual showing modular nodes, human and AI-agent interfaces, Hapa Cards, avatar-agents, Second Brain, and wiki enrichment loop" width="100%">
 </p>
-
-### Shared ecosystem pattern
-
-Hapa is built as a constellation of modular nodes. Each node owns a focused capability, but participates in a shared protocol for provenance, handoff, cards, memory, and operations.
-
-Every node is designed for both human operators and AI agents. The target contract is three surfaces: a UI for direct human review/control, an API for node-to-node and agent calls, and a CLI for scripted runs, audits, and handoffs. Individual repos may be at different maturity levels, but the public contract is that humans and agents can inspect, operate, and verify the node.
-
-Hapa nodes power AI agents and avatar-agents that build new nodes and enhance existing ones. As work moves through the ecosystem, it is mined for utility, wisdom, and repeatable logic, then distilled into Hapa Cards: portable packets of skills, context, memories, and operational patterns.
-
-Humans and AIs use Hapa Cards to discuss, ideate, prototype, and deploy increasingly complex workflows through a playable, card-collecting mechanic. Collaboration history, skills, work artifacts, and canonical decisions are stored in [hapa-second-brain](https://github.com/calderwong/hapa-second-brain), enriched into [Hapa Worldbuilding Wiki](https://github.com/calderwong/hapa-worldbuilding-wiki) entries, and converted back into cards. Avatar-agents can also be combined or specialized into purpose-built identities with their own storage, lore, canon, card decks, skills, and protocols.
 
 ### Purpose
 

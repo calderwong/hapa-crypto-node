@@ -40,22 +40,6 @@ public struct DecryptionResponse: Codable {
     }
 }
 
-public struct SigningRequest: Codable {
-    public let data_base64: String
-    public let private_key_base64: String
-    public init(data_base64: String, private_key_base64: String) {
-        self.data_base64 = data_base64
-        self.private_key_base64 = private_key_base64
-    }
-}
-
-public struct SigningResponse: Codable {
-    public let signature_base64: String
-    public init(signature_base64: String) {
-        self.signature_base64 = signature_base64
-    }
-}
-
 public struct VerificationRequest: Codable {
     public let data_base64: String
     public let signature_base64: String
@@ -71,17 +55,6 @@ public struct VerificationResponse: Codable {
     public let valid: Bool
     public init(valid: Bool) {
         self.valid = valid
-    }
-}
-
-public struct IdentityResponse: Codable {
-    public let private_key_base64: String
-    public let public_key_base64: String
-    public let type: String
-    public init(private_key_base64: String, public_key_base64: String, type: String) {
-        self.private_key_base64 = private_key_base64
-        self.public_key_base64 = public_key_base64
-        self.type = type
     }
 }
 

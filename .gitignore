@@ -8,6 +8,7 @@ DerivedData/
 .netrc
 .node_token
 test_out.txt
+graphify-out/
 # Hapa GitHub safety: local secrets, credentials, dependencies, generated sidecars
 .env
 .env.*

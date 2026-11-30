@@ -1,0 +1,52 @@
+{
+  "node_type": "hapa-crypto-node",
+  "canonical_id": "hapa-crypto-node",
+  "display_name": "Hapa Crypto Node",
+  "owner": "Hapa",
+  "implementation_root": "${HAPA_NODE_ROOT}",
+  "use_case": "Expose cryptographic primitives and forward opaque-handle operations to Hapa Keys custody.",
+  "default_port": 8736,
+  "auth_type": "loopback_bearer",
+  "launch_config": {
+    "command": "swift run hapa-crypto-node serve",
+    "cwd": "${HAPA_NODE_ROOT}"
+  },
+  "capabilities": [
+    "cryptographic-primitives",
+    "opaque-signing-handles",
+    "opaque-evidence-data-key-handles"
+  ],
+  "endpoints": {
+    "health": "/health",
+    "capabilities": "/v1/capabilities",
+    "data_key_capabilities": "/v1/data-key-capabilities"
+  },
+  "cli": {
+    "command": "swift run hapa-crypto-node",
+    "commands": [
+      "serve",
+      "encrypt",
+      "decrypt",
+      "verify",
+      "hash",
+      "exchange"
+    ]
+  },
+  "ui": {
+    "entry": "web/index.html",
+    "url": "http://127.0.0.1:8736/"
+  },
+  "parity": {
+    "api": true,
+    "cli": true,
+    "ui": true,
+    "scope": "Opaque custody operations use the authenticated API and require Hapa Keys. CLI and UI expose selected primitives."
+  },
+  "docs": {
+    "readme": "README.md",
+    "agents": "AGENTS.md",
+    "security": "SECURITY.md",
+    "signing_handle_adapter": "docs/KEY_HANDLE_ADAPTER.md",
+    "evidence_data_key_adapter": "docs/DATA_KEY_HANDLE_ADAPTER.md"
+  }
+}

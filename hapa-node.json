@@ -1,4 +1,7 @@
 {
+  "id": "hapa-crypto-node",
+  "name": "Hapa Crypto Node",
+  "intention": "Expose cryptographic primitives and forward opaque-handle operations to Hapa Keys custody.",
   "node_type": "hapa-crypto-node",
   "canonical_id": "hapa-crypto-node",
   "display_name": "Hapa Crypto Node",
